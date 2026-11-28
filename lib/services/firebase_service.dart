@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'slot_availability.dart';
 
 class FirebaseService {
   static final _db = FirebaseDatabase.instanceFor(
@@ -119,60 +120,20 @@ class FirebaseService {
     }
   }
 
-  /// Get available slots only, and auto-free if expired
+  /// Decode the booking and physical occupancy fields consistently.
+  static List<Map<String, dynamic>> decodeSlots(DataSnapshot snapshot) {
+    final now = DateTime.now();
+    return snapshot.children
+        .where((child) => child.key != null)
+        .map((child) => SlotAvailability.decode(child.key!, child.value, now))
+        .toList();
+  }
+
+  /// Initial/manual read; booking expiry is derived from bookedUntil.
   static Future<List<Map<String, dynamic>>> getAvailableSlots(
       String parkingId) async {
     final ref = _db.ref('parking_areas/$parkingId/slots');
-    final snapshot = await ref.get();
-
-    List<Map<String, dynamic>> slots = [];
-    if (snapshot.exists) {
-      Map<String, dynamic> data = Map<String, dynamic>.from(
-          snapshot.value as Map);
-
-      // Debug print to see the raw data
-      print('Raw slots data: $data');
-
-      data.forEach((key, value) {
-        bool isAvailable = true;
-
-        // Check if value is a Map (some data structures might have direct boolean values)
-        if (value is Map) {
-          // Try to get the 'available' field directly from the data
-          if (value.containsKey('available')) {
-            isAvailable = value['available'] == true;
-          }
-
-          // Also check for booking expiration if bookedUntil exists
-          if (value['bookedUntil'] != null) {
-            try {
-              DateTime bookedUntil = DateTime.parse(value['bookedUntil']);
-              if (DateTime.now().isBefore(bookedUntil)) {
-                isAvailable = false;
-              } else {
-                // Free stale slot
-                ref.child(key).update({"bookedUntil": null});
-              }
-            } catch (e) {
-              print('Error parsing bookedUntil date for slot $key: $e');
-            }
-          }
-        } else if (value is bool) {
-          // Some data structures might store availability directly as a boolean
-          isAvailable = value;
-        }
-
-        slots.add({'id': key, 'available': isAvailable});
-      });
-    }
-
-    // Print the processed slots for debugging
-    print('Processed ${slots.length} slots');
-    slots.forEach((slot) {
-      print('Slot: ${slot['id']}, Available: ${slot['available']}');
-    });
-
-    return slots;
+    return decodeSlots(await ref.get());
   }
   static Stream<DatabaseEvent> listenToSlotsChanges(String parkingId) {
     final ref = _db.ref('parking_areas/$parkingId/slots');
