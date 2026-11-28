@@ -75,3 +75,7 @@ Smart Park uses Firebase Realtime Database to manage and sync parking-related da
 ![Realtime Database](assets/screenshots/db1.png)
 ![Realtime Database](assets/screenshots/db2.png)
 ![Realtime Database](assets/screenshots/db3.png)
+
+## IoT occupancy prototype
+
+See [iot/README.md](iot/README.md) for the Raspberry Pi optical-sensor bridge, authenticated Firebase REST integration, setup, tests, and validation limitations. Physical hardware and live deployment remain unverified.

@@ -1,0 +1,50 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "iot_devices": {
+      ".read": false,
+      ".write": false
+    },
+    "parking_areas": {
+      ".read": "auth != null && !root.child('iot_devices').child(auth.uid).exists()",
+      "$parkingId": {
+        "slots": {
+          "$slotId": {
+            "available": {
+              ".write": "auth != null && !root.child('iot_devices').child(auth.uid).exists() && newData.isBoolean()"
+            },
+            "bookedUntil": {
+              ".write": "auth != null && !root.child('iot_devices').child(auth.uid).exists() && (!newData.exists() || newData.isString())"
+            },
+            "sensor": {
+              ".write": "auth != null && newData.exists() && data.parent().child('available').isBoolean() && root.child('iot_devices').child(auth.uid).child('parkingId').val() === $parkingId && root.child('iot_devices').child(auth.uid).child('slotId').val() === $slotId",
+              ".validate": "newData.hasChildren(['occupied', 'updatedAt'])",
+              "occupied": {
+                ".validate": "newData.isBoolean()"
+              },
+              "updatedAt": {
+                ".validate": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid && !root.child('iot_devices').child(auth.uid).exists()",
+        ".write": "auth != null && auth.uid === $uid && !root.child('iot_devices').child(auth.uid).exists()"
+      }
+    },
+    "bookings": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid && !root.child('iot_devices').child(auth.uid).exists()",
+        ".write": "auth != null && auth.uid === $uid && !root.child('iot_devices').child(auth.uid).exists()"
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../services/firebase_service.dart';
+import '../services/slot_availability.dart';
 import 'navigation_page.dart';
 import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
@@ -54,112 +55,70 @@ class _BookingPageState extends State<BookingPage> {
   }
 
   void _setupRealtimeListener() {
-    _loadSlots();
+    // onValue delivers the initial snapshot as well as subsequent updates.
     _slotsSubscription = FirebaseService
         .listenToSlotsChanges(widget.keyId)
         .listen((DatabaseEvent event) {
-      if (mounted && event.snapshot.exists) {
-        _processSlotData(event.snapshot);
-      }
+      if (mounted) _applySlots(FirebaseService.decodeSlots(event.snapshot));
+    }, onError: (Object error) {
+      if (mounted) setState(() {
+        _slots = [];
+        _selectedSlot = null;
+        _isLoading = false;
+      });
     });
   }
 
   void _checkForExpiredBookings() {
-    bool needsUpdate = false;
     final now = DateTime.now();
-    for (var i = 0; i < _slots.length; i++) {
-      final slot = _slots[i];
-      if (slot.containsKey('bookedUntil') && slot['bookedUntil'] != null && !slot['available']) {
-        try {
-          DateTime bookedUntil = DateTime.parse(slot['bookedUntil'].toString());
-          if (now.isAfter(bookedUntil)) {
-            _slots[i]['available'] = true;
-            needsUpdate = true;
-          }
-        } catch (e) {
-          print('Error parsing bookedUntil: $e');
-        }
+    bool changed = false;
+    for (final slot in _slots) {
+      final available = SlotAvailability.isAvailable(slot, now);
+      if (slot['available'] != available) {
+        slot['available'] = available;
+        changed = true;
       }
     }
-    if (needsUpdate && mounted) setState(() {});
+    if (changed && mounted) {
+      setState(() => _clearUnavailableSelection());
+    }
   }
 
-  void _processSlotData(DataSnapshot snapshot) {
-    if (!snapshot.exists) return;
-    Map<String, dynamic> data = Map<String, dynamic>.from(snapshot.value as Map);
-    List<Map<String, dynamic>> newSlots = [];
+  void _clearUnavailableSelection() {
+    if (_selectedSlot != null && !_slots.any(
+        (slot) => slot['id'] == _selectedSlot && slot['available'] == true)) {
+      _selectedSlot = null;
+    }
+  }
 
-    data.forEach((key, value) {
-      bool isAvailable = true;
-      String? bookedUntil;
-
-      if (value is Map) {
-        if (value.containsKey('available')) {
-          isAvailable = value['available'] == true;
-        }
-        if (value.containsKey('bookedUntil') && value['bookedUntil'] != null) {
-          bookedUntil = value['bookedUntil'].toString();
-          try {
-            DateTime bookedUntilDate = DateTime.parse(bookedUntil);
-            if (DateTime.now().isAfter(bookedUntilDate)) {
-              isAvailable = true;
-              _freeExpiredSlot(key);
-            } else {
-              isAvailable = false;
-            }
-          } catch (e) {
-            print('Error parsing bookedUntil date: $e');
-          }
-        }
-      } else if (value is bool) {
-        isAvailable = value;
-      }
-
-      newSlots.add({
-        'id': key,
-        'available': isAvailable,
-        if (bookedUntil != null) 'bookedUntil': bookedUntil
-      });
+  void _applySlots(List<Map<String, dynamic>> slots) {
+    if (!mounted) return;
+    setState(() {
+      _slots = slots;
+      _isLoading = false;
+      _clearUnavailableSelection();
     });
-
-    if (mounted) {
-      setState(() {
-        _slots = newSlots;
-        _isLoading = false;
-        if (_selectedSlot != null) {
-          bool isStillAvailable = _slots.any((slot) => slot['id'] == _selectedSlot && slot['available'] == true);
-          if (!isStillAvailable) _selectedSlot = null;
-        }
-      });
-    }
   }
 
-  Future<void> _freeExpiredSlot(String slotId) async {
-    try {
-      final ref = FirebaseDatabase.instance.ref('parking_areas/${widget.keyId}/slots/$slotId');
-      await ref.update({"available": true, "bookedUntil": null});
-    } catch (e) {
-      print('Error freeing expired slot: $e');
-    }
-  }
-
-  void _loadSlots() async {
+  Future<void> _loadSlots() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
-      final slots = await FirebaseService.getAvailableSlots(widget.keyId);
-      setState(() {
-        _slots = slots;
+      _applySlots(await FirebaseService.getAvailableSlots(widget.keyId));
+    } catch (e) {
+      if (mounted) setState(() {
+        _slots = [];
+        _selectedSlot = null;
         _isLoading = false;
       });
-    } catch (e) {
-      print('Error loading slots: $e');
-      setState(() => _isLoading = false);
     }
   }
 
   void _bookSlot(BuildContext context) async {
     final selectedSlot = _selectedSlot;
-    if (selectedSlot == null) {
+    if (selectedSlot == null || !_slots.any((slot) =>
+        slot['id'] == selectedSlot &&
+        SlotAvailability.isAvailable(slot, DateTime.now()))) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Please select a parking slot first'),
@@ -183,6 +142,8 @@ class _BookingPageState extends State<BookingPage> {
   }
 
   String _getTimeRemainingText(Map<String, dynamic> slot) {
+    final sensorReason = SlotAvailability.sensorBlockReason(slot, DateTime.now());
+    if (sensorReason != null) return sensorReason;
     if (slot['available'] == true) {
       return 'Available';
     }

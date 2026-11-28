@@ -43,3 +43,8 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Local IoT device configuration and Python caches
+/iot/.env
+/iot/.env.*
+/iot/__pycache__/
